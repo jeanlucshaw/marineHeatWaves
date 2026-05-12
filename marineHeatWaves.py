@@ -12,9 +12,28 @@ from scipy import linalg
 from scipy import stats
 import scipy.ndimage as ndimage
 from datetime import date
+import statsmodels.api as sm
+import matplotlib.pyplot as plt
+import warnings
 
-
-def detect(t, temp, climatologyPeriod=[None,None], pctile=90, windowHalfWidth=5, smoothPercentile=True, smoothPercentileWidth=31, minDuration=5, joinAcrossGaps=True, maxGap=2, maxPadLength=False, coldSpells=False, alternateClimatology=False, Ly=False):
+def detect(t,
+           temp,
+           climatologyPeriod=[None,None],
+           pctile=90,
+           windowHalfWidth=5,
+           smoothPercentile=True,
+           smoothPercentileWidth=31,
+           minDuration=5,
+           joinAcrossGaps=True,
+           maxGap=2,
+           maxPadLength=False,
+           coldSpells=False,
+           alternateClimatology=False,
+           Ly=False,
+           climatologyPeriodStrict=True,
+           detrend=False,
+           category=False,
+           ):
     '''
 
     Applies the Hobday et al. (2016) marine heat wave definition to an input time
@@ -75,45 +94,50 @@ def detect(t, temp, climatologyPeriod=[None,None], pctile=90, windowHalfWidth=5,
         'seas'                 Climatological seasonal cycle
         'missing'              A vector of TRUE/FALSE indicating which elements in 
                                temp were missing values for the MHWs detection
+        'coverage'             Daily percentage of data days over the climatology period.
 
     Options:
 
-      climatologyPeriod      Period over which climatology is calculated, specified
-                             as list of start and end years. Default is to calculate
-                             over the full range of years in the supplied time series.
-                             Alternate periods suppled as a list e.g. [1983,2012].
-      pctile                 Threshold percentile (%) for detection of extreme values
-                             (DEFAULT = 90)
-      windowHalfWidth        Width of window (one sided) about day-of-year used for
-                             the pooling of values and calculation of threshold percentile
-                             (DEFAULT = 5 [days])
-      smoothPercentile       Boolean switch indicating whether to smooth the threshold
-                             percentile timeseries with a moving average (DEFAULT = True)
-      smoothPercentileWidth  Width of moving average window for smoothing threshold
-                             (DEFAULT = 31 [days])
-      minDuration            Minimum duration for acceptance detected MHWs
-                             (DEFAULT = 5 [days])
-      joinAcrossGaps         Boolean switch indicating whether to join MHWs
-                             which occur before/after a short gap (DEFAULT = True)
-      maxGap                 Maximum length of gap allowed for the joining of MHWs
-                             (DEFAULT = 2 [days])
-      maxPadLength           Specifies the maximum length [days] over which to interpolate
-                             (pad) missing data (specified as nans) in input temp time series.
-                             i.e., any consecutive blocks of NaNs with length greater
-                             than maxPadLength will be left as NaN. Set as an integer.
-                             (DEFAULT = False, interpolates over all missing values).
-      coldSpells             Specifies if the code should detect cold events instead of
-                             heat events. (DEFAULT = False)
-      alternateClimatology   Specifies an alternate temperature time series to use for the
-                             calculation of the climatology. Format is as a list of numpy
-                             arrays: (1) the first element of the list is a time vector,
-                             in datetime format (e.g., date(1982,1,1).toordinal())
-                             [1D numpy array of length TClim] and (2) the second element of
-                             the list is a temperature vector [1D numpy array of length TClim].
-                             (DEFAULT = False)
-      Ly                     Specifies if the length of the year is < 365/366 days (e.g. a 
-                             360 day year from a climate model). This affects the calculation
-                             of the climatology. (DEFAULT = False)
+      climatologyPeriod       Period over which climatology is calculated, specified
+                              as list of start and end years. Default is to calculate
+                              over the full range of years in the supplied time series.
+                              Alternate periods suppled as a list e.g. [1983,2012].
+      pctile                  Threshold percentile (%) for detection of extreme values
+                              (DEFAULT = 90)
+      windowHalfWidth         Width of window (one sided) about day-of-year used for
+                              the pooling of values and calculation of threshold percentile
+                              (DEFAULT = 5 [days])
+      smoothPercentile        Boolean switch indicating whether to smooth the threshold
+                              percentile timeseries with a moving average (DEFAULT = True)
+      smoothPercentileWidth   Width of moving average window for smoothing threshold
+                              (DEFAULT = 31 [days])
+      minDuration             Minimum duration for acceptance detected MHWs
+                              (DEFAULT = 5 [days])
+      joinAcrossGaps          Boolean switch indicating whether to join MHWs
+                              which occur before/after a short gap (DEFAULT = True)
+      maxGap                  Maximum length of gap allowed for the joining of MHWs
+                              (DEFAULT = 2 [days])
+      maxPadLength            Specifies the maximum length [days] over which to interpolate
+                              (pad) missing data (specified as nans) in input temp time series.
+                              i.e., any consecutive blocks of NaNs with length greater
+                              than maxPadLength will be left as NaN. Set as an integer.
+                              (DEFAULT = False, interpolates over all missing values).
+      coldSpells              Specifies if the code should detect cold events instead of
+                              heat events. (DEFAULT = False)
+      alternateClimatology    Specifies an alternate temperature time series to use for the
+                              calculation of the climatology. Format is as a list of numpy
+                              arrays: (1) the first element of the list is a time vector,
+                              in datetime format (e.g., date(1982,1,1).toordinal())
+                              [1D numpy array of length TClim] and (2) the second element of
+                              the list is a temperature vector [1D numpy array of length TClim].
+                              (DEFAULT = False)
+      Ly                      Specifies if the length of the year is < 365/366 days (e.g. a 
+                              360 day year from a climate model). This affects the calculation
+                              of the climatology. (DEFAULT = False)
+      climatologyPeriodStrict Deny using a climatology period with no data during the start
+                              and end years. If False, base the climatology on all data
+                              between the climatologyPeriod start and end years inclusively.
+                              (DEFAULT = True)
 
     Notes:
 
@@ -173,6 +197,11 @@ def detect(t, temp, climatologyPeriod=[None,None], pctile=90, windowHalfWidth=5,
     mhw['intensity_mean_abs'] = [] # [deg C]
     mhw['intensity_var_abs'] = [] # [deg C]
     mhw['intensity_cumulative_abs'] = [] # [deg C]
+
+    mhw['intensity_max_norm'] = [] # []
+    mhw['intensity_mean_norm'] = [] # []
+    mhw['intensity_cumulative_norm'] = [] # [days]
+
     mhw['category'] = []
     mhw['rate_onset'] = [] # [deg C / day]
     mhw['rate_decline'] = [] # [deg C / day]
@@ -216,6 +245,21 @@ def detect(t, temp, climatologyPeriod=[None,None], pctile=90, windowHalfWidth=5,
         climatologyPeriod[1] = year[-1]
 
     #
+    # Detrend if requested
+    #
+
+    if detrend == True:
+        # Calculate the regression
+        finite = np.isfinite(temp)
+        model = sm.OLS(temp[finite], sm.add_constant(t[finite])).fit()
+        temp_fit = model.params[1] * t + model.params[0]
+
+        # Detrend input
+        temp = temp - temp_fit
+    else:
+        model = None
+
+    #
     # Calculate threshold and seasonal climatology (varying with day-of-year)
     #
 
@@ -254,16 +298,29 @@ def detect(t, temp, climatologyPeriod=[None,None], pctile=90, windowHalfWidth=5,
     # Length of climatological year
     lenClimYear = 366
     # Start and end indices
-    clim_start = np.where(yearClim == climatologyPeriod[0])[0][0]
-    clim_end = np.where(yearClim == climatologyPeriod[1])[0][-1]
+    try:
+        clim_start = np.where(yearClim == climatologyPeriod[0])[0][0]
+    except:
+        if climatologyPeriodStrict == True:
+            raise ValueError('Time series has no data on climatology start year')
+        else:
+            clim_start = np.where(yearClim >= climatologyPeriod[0])[0][0]
+    try:
+        clim_end = np.where(yearClim == climatologyPeriod[1])[0][-1]
+    except:
+        if climatologyPeriodStrict == True:
+            raise ValueError('Time series has no data on climatology end year')
+        else:
+            clim_end = np.where(yearClim <= climatologyPeriod[1])[0][-1]
     # Inialize arrays
-    thresh_climYear = np.NaN*np.zeros(lenClimYear)
-    seas_climYear = np.NaN*np.zeros(lenClimYear)
+    thresh_climYear = np.nan*np.zeros(lenClimYear)
+    seas_climYear = np.nan*np.zeros(lenClimYear)
+    cov_climYear = np.nan*np.zeros(lenClimYear)
     clim = {}
-    clim['thresh'] = np.NaN*np.zeros(TClim)
-    clim['seas'] = np.NaN*np.zeros(TClim)
+    clim['thresh'] = np.nan*np.zeros(TClim)
+    clim['seas'] = np.nan*np.zeros(TClim)
     # Loop over all day-of-year values, and calculate threshold and seasonal climatology across years
-    for d in range(1,lenClimYear+1):
+    for d in range(1,lenClimYear+1):  # 1-366
         # Special case for Feb 29
         if d == feb29:
             continue
@@ -282,6 +339,21 @@ def detect(t, temp, climatologyPeriod=[None,None], pctile=90, windowHalfWidth=5,
     # Special case for Feb 29
     thresh_climYear[feb29-1] = 0.5*thresh_climYear[feb29-2] + 0.5*thresh_climYear[feb29]
     seas_climYear[feb29-1] = 0.5*seas_climYear[feb29-2] + 0.5*seas_climYear[feb29]
+
+    """
+    For now, break if this happens. If it happens a lot: implement a fix. In discussion with
+    Peter, we decided that the best would be to treat days where the percentiles and mean do
+    no behave as they should for normally distributed data as missing data in input time series.
+    The problems are:
+
+       1) not sure how the rest of this code would react to missing values in the climatology
+          or 90th percentile vectors.
+       2) not sure missing temperature data would make the results easier to interpret because
+          there may be sporadic values brought down (or up) to the climatology during winter
+          events.
+    """
+    if (thresh_climYear < seas_climYear).any():
+        raise ValueError('Climatology exceeds percentile 90: check for non normal distributions')
 
     # Smooth if desired
     if smoothPercentile:
@@ -390,6 +462,16 @@ def detect(t, temp, climatologyPeriod=[None,None], pctile=90, windowHalfWidth=5,
         mhw['duration_strong'].append(np.sum(cats == 2.))
         mhw['duration_severe'].append(np.sum(cats == 3.))
         mhw['duration_extreme'].append(np.sum(cats >= 4.))
+
+        """
+        mhw_relThreshNorm = (T - T_90) / (T_90 - T_c) + 1
+                          = (T - T_c) / (T_90 - T_c)      = category continuous
+        """
+        mhw['intensity_max_norm'].append((mhw_relThreshNorm + 1)[tt_peakCat])
+        mhw['intensity_mean_norm'].append((mhw_relThreshNorm + 1).mean())
+        # mhw['intensity_cumulative_norm'].append(np.trapezoid(mhw_relThreshNorm + 1))
+        mhw['intensity_cumulative_norm'].append((mhw_relThreshNorm + 1).sum())
+
         
         # Rates of onset and decline
         # Requires getting MHW strength at "start" and "end" of event (continuous: assume start/end half-day before/after first/last point)
@@ -425,7 +507,7 @@ def detect(t, temp, climatologyPeriod=[None,None], pctile=90, windowHalfWidth=5,
             mhw['intensity_mean_abs'][ev] = -1.*mhw['intensity_mean_abs'][ev]
             mhw['intensity_cumulative_abs'][ev] = -1.*mhw['intensity_cumulative_abs'][ev]
 
-    return mhw, clim
+    return mhw, clim, model
 
 
 def blockAverage(t, mhw, clim=None, blockLength=1, removeMissing=False, temp=None):
